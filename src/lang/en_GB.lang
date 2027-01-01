@@ -4,7 +4,7 @@
 ,.tv_only2 = u"TV Only"
 ,.tv_and_drc2 = u"TV and \uE087"
 ,.drc_screen_only2 = u"\uE087 screen only"
-,.autolaunching = "Autolaunching: %s"
+,.autolaunching = "Auto-launching"
 ,.use_gamepad_as_controller = "Use GamePad as controller"
 ,.tv_only = "TV Only"
 ,.tv_and_gamepad = "TV and GamePad"
@@ -25,9 +25,13 @@
 
 ,.override_display = "Override display"
 
-,.notification_theme = "Notification theme"
+,.customise_notifications = "Customise notifications"
 ,.preserve_sysconf = "Preserve SYSCONF on Wii VC title launch"
 ,.permanent_wii_internet_settings = "Permanent Wii Internet Settings"
+
+,.notification_theme = "Notification theme"
+,.duration = "Duration"
+,.seconds = "seconds"
 
 ,.select_each_time = "Select each time"
 ,.use_drc_as_controller = "Use \uE087 as controller"
@@ -53,3 +57,9 @@
 ,.theme_off = "Off"
 ,.theme_dark = "Dark"
 ,.theme_light = "Light"
+
+,.show = "show"
+,.hide = "hide"
+
+,.duration_short = "short"
+,.duration_long = "long"

@@ -1,4 +1,5 @@
 #include "config.h"
+#include "config/WUPSConfigItemFloatRange.h"
 #include "globals.hpp"
 #include "lang.h"
 #include "logger.h"
@@ -29,6 +30,15 @@ void boolItemCallback(ConfigItemBoolean *item, bool newValue)
     } else if (std::string_view(PERMANENT_NET_CONFIG_CONFIG_ID) == item->identifier) {
         gPermanentNetConfig = newValue;
         WUPSStorageAPI::Store(item->identifier, gPermanentNetConfig);
+    } else if (std::string_view(AUTOLAUNCHING_NOTIF_ENABLED_CONFIG_ID) == item->identifier) {
+        gAutolaunchingNotifEnabled = newValue;
+        WUPSStorageAPI::Store(item->identifier, gAutolaunchingNotifEnabled);
+    } else if (std::string_view(AUTOLAUNCHING_NOTIF_DURATION_SHORT_CONFIG_ID) == item->identifier) {
+        gAutolaunchingNotifDurationShort = newValue;
+        WUPSStorageAPI::Store(item->identifier, gAutolaunchingNotifDurationShort);
+    } else if (std::string_view(SENSOR_BAR_NOTIF_ENABLED_CONFIG_ID) == item->identifier) {
+        gSensorBarNotifEnabled = newValue;
+        WUPSStorageAPI::Store(item->identifier, gSensorBarNotifEnabled);
     }
 }
 
@@ -67,6 +77,12 @@ void languageChangedCallback(ConfigItemMultipleValues *item, uint32_t newValue)
     sLanguageSetting = static_cast<Language>(newValue);
     setLanguage(sLanguageSetting);
     WUPSStorageAPI::Store(LANGUAGE_CONFIG_ID, sLanguageSetting);
+}
+
+void sensorBarNotifDurationChangedCallback(ConfigItemFloatRange *item, float newValue)
+{
+    gSensorBarNotifDurationSecs = newValue;
+    WUPSStorageAPI::Store(SENSOR_BAR_NOTIF_DURATION_SECS_CONFIG_ID, gSensorBarNotifDurationSecs);
 }
 
 WUPSConfigAPICallbackStatus ConfigMenuOpenedCallback(WUPSConfigCategoryHandle rootHandle)
@@ -190,18 +206,63 @@ WUPSConfigAPICallbackStatus ConfigMenuOpenedCallback(WUPSConfigCategoryHandle ro
         // Category: Other settings
         auto otherSettings = WUPSConfigCategory::Create(strings.other_settings);
 
+        // Sub Category: Customise notifications
+        auto notificationSettings = WUPSConfigCategory::Create(strings.customise_notifications);
+
         // Notification theme
         const WUPSConfigItemMultipleValues::ValuePair notificationThemeValues[] = {
-                {NOTIFICATION_THEME_OFF,   strings.theme_off},
                 {NOTIFICATION_THEME_DARK,  strings.theme_dark},
                 {NOTIFICATION_THEME_LIGHT, strings.theme_light}};
 
-        otherSettings.add(WUPSConfigItemMultipleValues::CreateFromValue(NOTIFICATION_THEME_CONFIG_ID,
+        notificationSettings.add(WUPSConfigItemMultipleValues::CreateFromValue(NOTIFICATION_THEME_CONFIG_ID,
                                                                         strings.notification_theme,
                                                                         DEFAULT_NOTIFICATION_THEME_VALUE,
                                                                         gNotificationTheme,
                                                                         notificationThemeValues,
                                                                         &multipleValueItemCallback));
+
+        // Auto-launching notif enabled
+        notificationSettings.add(WUPSConfigItemBoolean::CreateEx(AUTOLAUNCHING_NOTIF_ENABLED_CONFIG_ID,
+                                                        strings.autolaunching,
+                                                        true,
+                                                        gAutolaunchingNotifEnabled,
+                                                        &boolItemCallback,
+                                                        strings.show,
+                                                        strings.hide));
+
+        // Auto-launching notif duration
+        char label[64];
+        snprintf(label, sizeof(label), " \u2517 %s", strings.duration);
+        notificationSettings.add(WUPSConfigItemBoolean::CreateEx(AUTOLAUNCHING_NOTIF_DURATION_SHORT_CONFIG_ID,
+                                                        label,
+                                                        true,
+                                                        gAutolaunchingNotifDurationShort,
+                                                        &boolItemCallback,
+                                                        strings.duration_short,
+                                                        strings.duration_long));
+
+        // Sensor Bar notif enabled
+        notificationSettings.add(WUPSConfigItemBoolean::CreateEx(SENSOR_BAR_NOTIF_ENABLED_CONFIG_ID,
+                                                        strings.gamepad_sensor_bar_enabled,
+                                                        true,
+                                                        gSensorBarNotifEnabled,
+                                                        &boolItemCallback,
+                                                        strings.show,
+                                                        strings.hide));
+
+        // Sensor Bar notification duration
+        snprintf(label, sizeof(label), " \u2517 %s (%s)", strings.duration, strings.seconds);
+        notificationSettings.add(WUPSConfigItemFloatRange::Create(SENSOR_BAR_NOTIF_DURATION_SECS_CONFIG_ID,
+                                                           label,
+                                                           10.0f,
+                                                           gSensorBarNotifDurationSecs,
+                                                           2.0f,
+                                                           30.0f,
+                                                           1.0f,
+                                                           &sensorBarNotifDurationChangedCallback));
+
+        otherSettings.add(std::move(notificationSettings));
+        // End of Sub Category: Customise notifications
 
         // Preserve SYSCONF
         otherSettings.add(WUPSConfigItemBoolean::Create(PRESERVE_SYSCONF_CONFIG_ID,
@@ -252,6 +313,8 @@ void initConfig()
     WUPSConfigAPIOptionsV1 configOptions = {.name = "Wii VC Launch"};
     WUPSConfigAPI_Init(configOptions, ConfigMenuOpenedCallback, ConfigMenuClosedCallback);
 
+    bool wantsToSave = false;
+
     // Load and validate gAutolaunchDRCSupported
     WUPSStorageAPI::GetOrStoreDefault<int32_t>(AUTOLAUNCH_DRC_SUPPORTED_CONFIG_ID, gAutolaunchDRCSupported, DEFAULT_AUTOLAUNCH_DRC_SUPPORTED_VALUE);
     if (gAutolaunchDRCSupported < DISPLAY_OPTION_USE_DRC || gAutolaunchDRCSupported >= DISPLAY_OPTION_COUNT) {
@@ -292,7 +355,7 @@ void initConfig()
     if (WUPSStorageAPI::Get(WII_MENU_SET_RESOLUTION_CONFIG_ID, gWiiMenuSetResolution) == WUPS_STORAGE_ERROR_NOT_FOUND) {
         gWiiMenuSetResolution = gSetResolution;
         WUPSStorageAPI::Store(WII_MENU_SET_RESOLUTION_CONFIG_ID, gWiiMenuSetResolution);
-        WUPSStorageAPI::SaveStorage();
+        wantsToSave = true;
     } else {
         // Validate the loaded value
         resolutionValid = false;
@@ -332,6 +395,46 @@ void initConfig()
         sLanguageSetting = Language::System;
     }
 
+    // Migrate old notification 'off' value to individual toggles
+    bool migrateNotificationOffValue = false;
+    if (gNotificationTheme == NOTIFICATION_THEME_OFF) {
+        gNotificationTheme = DEFAULT_NOTIFICATION_THEME_VALUE;
+        migrateNotificationOffValue = true;
+    }
+
+    // Load gAutolaunchingNotifEnabled
+    if (WUPSStorageAPI::Get(AUTOLAUNCHING_NOTIF_ENABLED_CONFIG_ID, gAutolaunchingNotifEnabled) == WUPS_STORAGE_ERROR_NOT_FOUND) {
+        if (migrateNotificationOffValue) {
+            gAutolaunchingNotifEnabled = false;
+        }
+        WUPSStorageAPI::Store(AUTOLAUNCHING_NOTIF_ENABLED_CONFIG_ID, gAutolaunchingNotifEnabled);
+        wantsToSave = true;
+    }
+
+    // Load gAutolaunchingNotifDurationShort
+    WUPSStorageAPI::GetOrStoreDefault(AUTOLAUNCHING_NOTIF_DURATION_SHORT_CONFIG_ID, gAutolaunchingNotifDurationShort, true);
+
+    // Load gSensorBarNotifEnabled
+    if (WUPSStorageAPI::Get(SENSOR_BAR_NOTIF_ENABLED_CONFIG_ID, gSensorBarNotifEnabled) == WUPS_STORAGE_ERROR_NOT_FOUND) {
+        if (migrateNotificationOffValue) {
+            gSensorBarNotifEnabled = false;
+        }
+        WUPSStorageAPI::Store(SENSOR_BAR_NOTIF_ENABLED_CONFIG_ID, gSensorBarNotifEnabled);
+        wantsToSave = true;
+    }
+
+    // Load and validate gSensorBarNotifDurationSecs
+    WUPSStorageAPI::GetOrStoreDefault(SENSOR_BAR_NOTIF_DURATION_SECS_CONFIG_ID, gSensorBarNotifDurationSecs, 10.0f);
+    if (gSensorBarNotifDurationSecs < 2.0f) {
+        gSensorBarNotifDurationSecs = 2.0f;
+    } else if (gSensorBarNotifDurationSecs > 30.0f) {
+        gSensorBarNotifDurationSecs = 30.0f;
+    }
+
     // Set the language that's currently used
     setLanguage(sLanguageSetting);
+
+    if (wantsToSave) {
+        WUPSStorageAPI::SaveStorage();
+    }
 }

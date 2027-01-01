@@ -33,7 +33,7 @@ enum SetResolution {
 };
 
 enum NotificationTheme {
-    NOTIFICATION_THEME_OFF,
+    NOTIFICATION_THEME_OFF, /* not used anymore since adding individual notif hide toggles */
     NOTIFICATION_THEME_DARK,
     NOTIFICATION_THEME_LIGHT,
     NOTIFICATION_THEME_COUNT,
@@ -55,8 +55,14 @@ extern int32_t gWiiMenuSetResolution;
 extern int32_t gForwarderDisplayOverride;
 
 // Other
-extern int32_t gNotificationTheme;
 extern bool gPreserveSysconf;
 extern bool gPermanentNetConfig;
+
+// Notification customisation
+extern int32_t gNotificationTheme;
+extern bool gAutolaunchingNotifEnabled;
+extern bool gAutolaunchingNotifDurationShort;
+extern bool gSensorBarNotifEnabled;
+extern float gSensorBarNotifDurationSecs;
 
 extern bool gInWiiUMenu;

@@ -49,6 +49,7 @@ static bool (*dyn_ErrEulaIsDecideSelectRightButtonError)()                      
 static bool sLaunchingWiiGame = false;
 static bool sInputRedirectionActive = false;
 static bool sUserCancelledCustomDialogs = false;
+static int32_t sForce_4_3_Calls = 0;
 
 // Gets called ONCE when the plugin was loaded
 INITIALIZE_PLUGIN()
@@ -100,11 +101,27 @@ static const char16_t * displayOptionToString16(int32_t displayOption)
     }
 }
 
-static void showAutolaunchNotification(int32_t displayOption)
+bool isTvConnectedForCompat()
 {
+    if (TVEGetCurrentPort() == TVE_PORT_HDMI) {
+        TVEHdmiState hdmiState = TVE_HDMI_STATE_HTPG_OFF;
+        AVMGetHDMIState(&hdmiState);
+        if (hdmiState != TVE_HDMI_STATE_DONE && hdmiState != TVE_HDMI_STATE_3RDA) {
+            return false;
+        }
+    }
+    // default to true if non-hdmi is used
+    return true;
+}
+
+static void formatAndShowAutolaunchNotification(int32_t displayOption)
+{
+    if (displayOption != DISPLAY_OPTION_USE_DRC && !isTvConnectedForCompat()) {
+        displayOption = DISPLAY_OPTION_DRC;
+    }
     char text[54];
-    snprintf(text, sizeof(text), getTranslatedStrings().autolaunching, displayOptionToStringWithoutIcons(displayOption));
-    NotificationModule_AddInfoNotification(text);
+    snprintf(text, sizeof(text), "%s: %s", getTranslatedStrings().autolaunching, displayOptionToStringWithoutIcons(displayOption));
+    showAutolaunchingNotification(text);
 }
 
 static void setResolution(int32_t resolution)
@@ -123,8 +140,10 @@ static void setResolution(int32_t resolution)
         }
     }
 
-    if (resolution > SET_RESOLUTION_4_3_MODIFIER)
+    if (resolution > SET_RESOLUTION_4_3_MODIFIER) {
         AVMSetTVAspectRatio(AVM_TV_ASPECT_RATIO_4_3);
+        sForce_4_3_Calls = 3; // force 4:3 for the next 3 calls to AVMGetTVAspectRatio
+    }
 }
 
 static void setDisplay(int32_t displayOption)
@@ -287,13 +306,11 @@ DECL_FUNCTION(int32_t, ACPGetLaunchMetaXml, ACPMetaXml *metaXml)
         //check autolaunch
         if (DRC_USE && gAutolaunchDRCSupported != DISPLAY_OPTION_CHOOSE) {
             setDisplay(gAutolaunchDRCSupported);
-            if (gNotificationTheme != NOTIFICATION_THEME_OFF)
-                showAutolaunchNotification(gAutolaunchDRCSupported);
+            formatAndShowAutolaunchNotification(gAutolaunchDRCSupported);
             return ACP_RESULT_SUCCESS;
         } else if (!DRC_USE && gAutolaunchNoDRCSupport != DISPLAY_OPTION_CHOOSE) {
             setDisplay(gAutolaunchNoDRCSupport);
-            if (gNotificationTheme != NOTIFICATION_THEME_OFF)
-                showAutolaunchNotification(gAutolaunchNoDRCSupport);
+            formatAndShowAutolaunchNotification(gAutolaunchNoDRCSupport);
             return ACP_RESULT_SUCCESS;
         }
     } else {
@@ -357,13 +374,7 @@ DECL_FUNCTION(int32_t, ACPGetLaunchMetaXml, ACPMetaXml *metaXml)
 
             uint32_t positionI = 0;
             uint32_t skippedOptionsCount = 0;
-            bool tvConnected = true; //default to true so tv options are always displayed if non-hdmi is used
-            if (TVEGetCurrentPort() == TVE_PORT_HDMI) {
-                TVEHdmiState hdmiState = TVE_HDMI_STATE_HTPG_OFF;
-                AVMGetHDMIState(&hdmiState);
-                if (hdmiState != TVE_HDMI_STATE_DONE && hdmiState != TVE_HDMI_STATE_3RDA)
-                    tvConnected = false;
-            }
+            bool tvConnected = isTvConnectedForCompat();
 
             for (uint32_t recentI = 0; recentI < 4; recentI++) {
                 if (!DRC_USE && recent[recentI] == DISPLAY_OPTION_USE_DRC)
@@ -542,11 +553,8 @@ DECL_FUNCTION(int32_t, MCP_LaunchCompat, int32_t handle, void *confBuffer, uint3
 DECL_FUNCTION(int32_t, CMPTAcctSetDrcCtrlEnabled, int32_t enable)
 {
     if (enable == 0 && !sLaunchingWiiGame) {
-        int8_t sensorBarEnabled = 0;
-        VPADBASEGetSensorBarSetting(VPAD_CHAN_0, &sensorBarEnabled);
-        if (!sensorBarEnabled && VPADSetSensorBar(VPAD_CHAN_0, true) == 0) {
-            if (gNotificationTheme != NOTIFICATION_THEME_OFF)
-                NotificationModule_AddInfoNotification(getTranslatedStrings().gamepad_sensor_bar_enabled);
+        if (VPADSetSensorBar(VPAD_CHAN_0, true) == 0) {
+            showSensorBarNotification(getTranslatedStrings().gamepad_sensor_bar_enabled);
         }
         sInputRedirectionActive = true;
     }
@@ -558,6 +566,17 @@ DECL_FUNCTION(int32_t, WPADProbe, WPADChan chan, WPADExtensionType *outExtension
     int32_t result = real_WPADProbe(chan, outExtensionType);
     if (sInputRedirectionActive && result == 0 && outExtensionType && *outExtensionType == WPAD_EXT_PRO_CONTROLLER) {
         *outExtensionType = WPAD_EXT_CLASSIC;
+    }
+    return result;
+}
+
+DECL_FUNCTION(BOOL, AVMGetTVAspectRatio, AVMTvAspectRatio *outAspectRatio)
+{
+    BOOL result = real_AVMGetTVAspectRatio(outAspectRatio);
+    if (result && outAspectRatio && sForce_4_3_Calls > 0) {
+        *outAspectRatio = AVM_TV_ASPECT_RATIO_4_3;
+        sForce_4_3_Calls--;
+        DEBUG_FUNCTION_LINE_INFO("Forcing 4:3. Force 4:3 calls remaining: %d", sForce_4_3_Calls);
     }
     return result;
 }
@@ -581,7 +600,7 @@ ON_APPLICATION_ENDS()
 #endif
 }
 
-//replace only for Wii U Menu process
+// Replace only for Wii U Menu process
 WUPS_MUST_REPLACE_FOR_PROCESS(MCP_TitleList, WUPS_LOADER_LIBRARY_COREINIT, MCP_TitleList, WUPS_FP_TARGET_PROCESS_WII_U_MENU);
 WUPS_MUST_REPLACE_FOR_PROCESS(ACPGetLaunchMetaXml, WUPS_LOADER_LIBRARY_NN_ACP, ACPGetLaunchMetaXml, WUPS_FP_TARGET_PROCESS_WII_U_MENU);
 WUPS_MUST_REPLACE_FOR_PROCESS(ErrEulaIsDecideSelectButtonError__3RplFv, WUPS_LOADER_LIBRARY_ERREULA, ErrEulaIsDecideSelectButtonError__3RplFv, WUPS_FP_TARGET_PROCESS_WII_U_MENU);
@@ -590,6 +609,12 @@ WUPS_MUST_REPLACE_FOR_PROCESS(CMPTLaunchDataManager, WUPS_LOADER_LIBRARY_NN_CMPT
 WUPS_MUST_REPLACE_FOR_PROCESS(CMPTAcctSetDrcCtrlEnabled, WUPS_LOADER_LIBRARY_NN_CMPT, CMPTAcctSetDrcCtrlEnabled, WUPS_FP_TARGET_PROCESS_WII_U_MENU);
 WUPS_MUST_REPLACE_FOR_PROCESS(WPADProbe, WUPS_LOADER_LIBRARY_PADSCORE, WPADProbe, WUPS_FP_TARGET_PROCESS_WII_U_MENU);
 
+// Replace only for Game process
 WUPS_MUST_REPLACE_FOR_PROCESS(CMPTExPrepareLaunch, WUPS_LOADER_LIBRARY_NN_CMPT, CMPTExPrepareLaunch, WUPS_FP_TARGET_PROCESS_GAME);
 
+// Replace only for Wii U Menu and Game processes
 WUPS_MUST_REPLACE(MCP_LaunchCompat, WUPS_LOADER_LIBRARY_COREINIT, MCP_LaunchCompat);
+
+// Replace for all processes
+// Also called in AVMExit by Root process
+WUPS_MUST_REPLACE_FOR_PROCESS(AVMGetTVAspectRatio, WUPS_LOADER_LIBRARY_AVM, AVMGetTVAspectRatio, WUPS_FP_TARGET_PROCESS_ALL);
